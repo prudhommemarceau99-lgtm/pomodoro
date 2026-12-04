@@ -11,8 +11,8 @@
   <meta property="og:url" content="https://prudhommemarceau99-lgtm.github.io/pomodoro/">
   <meta property="og:type" content="website">
   <style>
-    :root { --bg: #fdf6ec; --fg: #2b2118; --accent: #d9480f; --muted: #8a7b6c; }
-    body.pause { --bg: #ecf6f0; --accent: #2b8a3e; }
+    :root { --bg: #fdf6ec; --fg: #2b2118; --accent: #c2410c; --muted: #6f6255; }
+    body.pause { --bg: #ecf6f0; --accent: #237a35; }
     * { box-sizing: border-box; }
     body {
       margin: 0; min-height: 100vh; display: grid; place-items: center;
@@ -36,7 +36,7 @@
 <body>
   <main>
     <h1>Pomodoro</h1>
-    <p id="mode">Travail</p>
+    <p id="mode" aria-live="polite">Travail</p>
     <p id="time" role="timer" aria-live="off">25:00</p>
     <div class="buttons">
       <button id="start" class="primary">Démarrer</button>
@@ -48,24 +48,38 @@
   <script>
     const DURATIONS = { travail: 25 * 60, pause: 5 * 60 };
     let mode = 'travail', left = DURATIONS.travail, timer = null, done = 0, endAt = 0;
+    let audio = null, tone = null;
+    const BASE_TITLE = document.title;
     const $ = (id) => document.getElementById(id);
+    // Only touch the DOM when text changes, so live regions aren't re-announced every tick.
+    const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 
     const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
     function render() {
-      $('time').textContent = fmt(left);
-      $('mode').textContent = mode === 'travail' ? 'Travail' : 'Pause';
-      $('start').textContent = timer ? 'Pause' : 'Démarrer';
-      $('count').textContent = `Sessions terminées : ${done}`;
+      const label = mode === 'travail' ? 'Travail' : 'Pause';
+      set('time', fmt(left));
+      set('mode', label);
+      set('start', timer ? 'Pause' : 'Démarrer');
+      set('count', `Sessions terminées : ${done}`);
       document.body.classList.toggle('pause', mode === 'pause');
-      document.title = `${fmt(left)} · ${mode === 'travail' ? 'Travail' : 'Pause'}`;
+      // Countdown in the tab only while running, so search engines index the real title.
+      document.title = timer ? `${fmt(left)} · ${label}` : BASE_TITLE;
     }
 
-    function beep() {
-      const ctx = new AudioContext(), osc = ctx.createOscillator();
-      osc.connect(ctx.destination); osc.frequency.value = 880;
-      osc.start(); osc.stop(ctx.currentTime + 0.4);
+    // Scheduled on the audio clock from the Start click: browsers allow sound from a click,
+    // and the beep stays on time even when a background tab slows the interval down.
+    function scheduleBeep() {
+      audio ??= new AudioContext();
+      audio.resume();
+      tone = audio.createOscillator();
+      tone.connect(audio.destination);
+      tone.frequency.value = 880;
+      const at = audio.currentTime + left;
+      tone.start(at);
+      tone.stop(at + 0.4);
     }
+    function cancelBeep() { tone?.stop(); tone = null; }
 
     function stop() { clearInterval(timer); timer = null; }
 
@@ -80,17 +94,17 @@
     // Computed from an end time, so a throttled background tab still counts down correctly.
     function tick() {
       left = Math.max(0, Math.round((endAt - Date.now()) / 1000));
-      if (left === 0) { beep(); switchMode(true); return; }
+      if (left === 0) { tone = null; switchMode(true); return; }  // beep already scheduled; don't cut it
       render();
     }
 
     $('start').onclick = () => {
-      if (timer) stop();
-      else { endAt = Date.now() + left * 1000; timer = setInterval(tick, 250); }
+      if (timer) { stop(); cancelBeep(); }
+      else { endAt = Date.now() + left * 1000; timer = setInterval(tick, 250); scheduleBeep(); }
       render();
     };
-    $('reset').onclick = () => { stop(); left = DURATIONS[mode]; render(); };
-    $('skip').onclick = () => switchMode(false);
+    $('reset').onclick = () => { stop(); cancelBeep(); left = DURATIONS[mode]; render(); };
+    $('skip').onclick = () => { cancelBeep(); switchMode(false); };
 
     console.assert(fmt(0) === '00:00' && fmt(65) === '01:05' && fmt(1500) === '25:00', 'fmt');
     render();
